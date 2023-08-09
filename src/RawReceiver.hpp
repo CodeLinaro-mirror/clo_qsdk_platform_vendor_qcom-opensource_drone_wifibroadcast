@@ -20,9 +20,11 @@
 #include "HelperSources/Helper.hpp"
 #include "HelperSources/TimeHelper.hpp"
 #include "Ieee80211Header.hpp"
+#include "Ieee80211_SADA_Header.hpp"
 #include "RadiotapHeader.hpp"
 #include "wifibroadcast-spdlog.h"
 #include "pcap_helper.h"
+#include "RawTransmitter.hpp"
 
 // This is a single header-only file you can use to build your own wifibroadcast
 // link
@@ -57,7 +59,11 @@ static std::string create_program_everything_except_excluded(const std::string &
     if(link_encap==DLT_PRISM_HEADER){
       ss<<StringFormat::convert("(radio[0x4a:4]==0x13223344 && radio[0x4e:2] == 0x55%.2x)",exclued_radio_ports.at(i));
     }else{
+#if !CONFIG_IEEE80211_SADA
       ss<<StringFormat::convert("(ether[0x0a:4]==0x13223344 && ether[0x0e:2] == 0x55%.2x)",exclued_radio_ports.at(i));
+#else
+      ss<<StringFormat::convert("(ether[0x10:4]==0x13223344 && ether[0x14:2] == 0x55%.2x)",exclued_radio_ports.at(i));
+#endif
     }
     if(!last){
       ss<<" || ";
@@ -76,7 +82,11 @@ static std::string create_program_specific_port_only(const std::string &wlan,con
       break;
     case DLT_IEEE802_11_RADIO:
       wifibroadcast::log::get_default()->debug("{} has DLT_IEEE802_11_RADIO Encap",wlan);
+#if !CONFIG_IEEE80211_SADA
       program = StringFormat::convert("ether[0x0a:4]==0x13223344 && ether[0x0e:2] == 0x55%.2x", radio_port);
+#else
+      program = StringFormat::convert("ether[0x10:4]==0x13223344 && ether[0x14:2] == 0x55%.2x", radio_port);
+#endif
       break;
     default:{
       wifibroadcast::log::get_default()->error("unknown encapsulation on {}", wlan.c_str());
@@ -303,8 +313,13 @@ static std::optional<ParsedRxPcapPacket> processReceivedPcapPacket(const pcap_pk
   pktlen -= iterator._max_length;
   //
   const Ieee80211Header *ieee80211Header = (Ieee80211Header *) pkt;
+#if !CONFIG_IEEE80211_SADA
   const uint8_t *payload = pkt + Ieee80211Header::SIZE_BYTES;
   const std::size_t payloadSize = (std::size_t) pktlen - Ieee80211Header::SIZE_BYTES;
+#else
+  const uint8_t *payload = pkt + Ieee80211Header::SIZE_BYTES + Ieee80211_SADA_Header::LLC_SIZE;
+  const std::size_t payloadSize = (std::size_t) pktlen - Ieee80211Header::SIZE_BYTES - Ieee80211_SADA_Header::LLC_SIZE;
+#endif
   //
   /*std::stringstream ss;
   ss<<"Antennas:";

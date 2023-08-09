@@ -6,6 +6,7 @@
 #define WIFIBROADCAST_RAWTRANSMITTER_HPP
 
 #include "Ieee80211Header.hpp"
+#include "Ieee80211_SADA_Header.hpp"
 #include "RadiotapHeader.hpp"
 #include "wifibroadcast-spdlog.h"
 
@@ -56,6 +57,7 @@ class AbstractWBPacket {
 namespace RawTransmitterHelper {
 // construct a radiotap packet with the following data layout:
 // [RadiotapHeader | Ieee80211Header | customHeader (if not size 0) | payload (if not size 0)]
+#if !CONFIG_IEEE80211_SADA
 static std::vector<uint8_t>
 createRadiotapPacket(const RadiotapHeader &radiotapHeader,
                      const Ieee80211Header &ieee80211Header,
@@ -80,6 +82,38 @@ createRadiotapPacket(const RadiotapHeader &radiotapHeader,
   }
   return packet;
 }
+#else
+static std::vector<uint8_t>
+createRadiotapPacket(const Ieee80211_SADA_Header &ieee80211_SADA_Header,
+                     const AbstractWBPacket &abstractWbPacket) {
+  const auto customHeaderAndPayloadSize = abstractWbPacket.customHeaderSize + abstractWbPacket.payloadSize;
+
+  std::vector<uint8_t> packet(ieee80211_SADA_Header.getSize() + customHeaderAndPayloadSize);
+
+  uint8_t *p = packet.data();
+
+  uint16_t *pro;
+  // radiotap wbDataHeader
+  // ieee80211_SADA_Header wbDataHeader
+  memcpy(p, ieee80211_SADA_Header.getData(), ieee80211_SADA_Header.getSize());
+
+  pro = (uint16_t *)(p + ETH_PRO_OFFSET);
+  *pro = htons(0x0800);
+  p += ieee80211_SADA_Header.getSize();
+
+
+  if (abstractWbPacket.customHeaderSize > 0) {
+    // customHeader
+    memcpy(p, abstractWbPacket.customHeader, abstractWbPacket.customHeaderSize);
+    p += abstractWbPacket.customHeaderSize;
+  }
+  if (abstractWbPacket.payloadSize > 0) {
+    // payload
+    memcpy(p, abstractWbPacket.payload, abstractWbPacket.payloadSize);
+  }
+  return packet;
+}
+#endif
 
 // copy paste from svpcom
 static pcap_t *openTxWithPcap(const std::string &wlan) {
@@ -112,9 +146,14 @@ class IRawPacketInjector {
    * Inject the packet data after prefixing it with Radiotap and IEEE80211 header
    * @return time it took to inject the packet
    */
+#if !CONFIG_IEEE80211_SADA
   virtual std::chrono::steady_clock::duration injectPacket(const RadiotapHeader &radiotapHeader,
                                                            const Ieee80211Header &ieee80211Header,
                                                            const AbstractWBPacket &abstractWbPacket) const = 0;
+#else
+  virtual std::chrono::steady_clock::duration injectPacket(const Ieee80211_SADA_Header &ieee80211_SADA_Header,
+                                                           const AbstractWBPacket &abstractWbPacket) const = 0;
+#endif
 };
 
 // Pcap Transmitter injects packets into the wifi adapter using pcap
@@ -130,6 +169,7 @@ class PcapTransmitter : public IRawPacketInjector {
   }
   // inject packet by prefixing wifibroadcast packet with the IEE and Radiotap header
   // return: time it took to inject the packet.If the injection time is absurdly high, you might want to do something about it
+#if !CONFIG_IEEE80211_SADA
   [[nodiscard]] std::chrono::steady_clock::duration injectPacket(const RadiotapHeader &radiotapHeader,
                                                    const Ieee80211Header &ieee80211Header,
                                                    const AbstractWBPacket &abstractWbPacket) const override {
@@ -142,6 +182,20 @@ class PcapTransmitter : public IRawPacketInjector {
     }
     return std::chrono::steady_clock::now() - before;
   }
+#else
+  [[nodiscard]] std::chrono::steady_clock::duration injectPacket(const Ieee80211_SADA_Header &ieee80211_SADA_Header,
+                                                   const AbstractWBPacket &abstractWbPacket) const override {
+    const auto packet = RawTransmitterHelper::createRadiotapPacket(ieee80211_SADA_Header, abstractWbPacket);
+    const auto before = std::chrono::steady_clock::now();
+    const auto len_injected=pcap_inject(ppcap, packet.data(), packet.size());
+    if (len_injected != (int) packet.size()) {
+      // This basically should never fail - if the tx queue is full, pcap seems to wait ?!
+      wifibroadcast::log::get_default()->warn("pcap -unable to inject packet size:{} ret:{} err:{}",packet.size(),len_injected, pcap_geterr(ppcap));
+    }
+    return std::chrono::steady_clock::now() - before;
+  }
+#endif
+
   void injectControllFrame(const RadiotapHeader &radiotapHeader, const std::vector<uint8_t> &iee80211ControllHeader) {
     std::vector<uint8_t> packet(radiotapHeader.getSize() + iee80211ControllHeader.size());
     memcpy(packet.data(), &radiotapHeader, RadiotapHeader::SIZE_BYTES);
@@ -170,6 +224,7 @@ class RawSocketTransmitter : public IRawPacketInjector {
   }
   // inject packet by prefixing wifibroadcast packet with the IEE and Radiotap header
   // return: time it took to inject the packet.If the injection time is absurdly high, you might want to do something about it
+#if !CONFIG_IEEE80211_SADA
   [[nodiscard]] std::chrono::steady_clock::duration injectPacket(const RadiotapHeader &radiotapHeader,
                                                    const Ieee80211Header &ieee80211Header,
                                                    const AbstractWBPacket &abstractWbPacket) const override {
@@ -181,6 +236,18 @@ class RawSocketTransmitter : public IRawPacketInjector {
     }
     return std::chrono::steady_clock::now() - before;
   }
+#else
+  [[nodiscard]] std::chrono::steady_clock::duration injectPacket(const Ieee80211_SADA_Header &ieee80211_SADA_Header,
+                                                   const AbstractWBPacket &abstractWbPacket) const override {
+    const auto packet = RawTransmitterHelper::createRadiotapPacket(ieee80211_SADA_Header, abstractWbPacket);
+    const auto before = std::chrono::steady_clock::now();
+    const auto len_written=write(sockFd, packet.data(), packet.size());
+    if (len_written != packet.size()) {
+      wifibroadcast::log::get_default()->error("raw -unable to inject packet size:{} ret:{} err:{}",packet.size(),len_written,strerror(errno));
+    }
+    return std::chrono::steady_clock::now() - before;
+  }
+#endif
   static int get_socket_send_buffer_size(int sockfd){
     int sendBufferSize=INT_MIN;
     socklen_t len=sizeof(sendBufferSize);

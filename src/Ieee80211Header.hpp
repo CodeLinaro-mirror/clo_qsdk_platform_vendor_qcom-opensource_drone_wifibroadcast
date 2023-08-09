@@ -17,6 +17,7 @@
 #include <vector>
 #include <array>
 #include <iostream>
+#include "Ieee80211_SADA_Header.hpp"
 
 // Wrapper around the Ieee80211 header (declared as raw array initially)
 // info https://witestlab.poly.edu/blog/802-11-wireless-lan-2/
@@ -52,7 +53,11 @@ class Ieee80211Header {
     data[FRAME_SEQ_HB] = (seqenceNumber >> 8) & 0xff;
   }
   uint8_t getRadioPort() const {
+#if !CONFIG_IEEE80211_SADA
     return data[SRC_MAC_LASTBYTE];
+#else
+    return data[21];
+#endif
   }
   uint16_t getSequenceNumber() const {
     uint16_t ret;
@@ -76,7 +81,11 @@ class Ieee80211Header {
     return ret;
   }
   bool isDataFrame() const {
+#if !CONFIG_IEEE80211_SADA
     return data[0] == 0x08 && data[1] == 0x01;
+#else
+    return data[0] == 0x08 && data[1] == 0x02;
+#endif
   }
   //https://witestlab.poly.edu/blog/802-11-wireless-lan-2/
   //Sequence Control: Contains a 4-bit fragment number subfield, used for frag- mentation and reassembly, and a 12-bit sequence number used to number

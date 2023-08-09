@@ -36,7 +36,11 @@ target_include_directories(wifibroadcast PUBLIC
 
 ## FEC Optimizations begin ---------------------------------
 set(WIFIBROADCAST_FEC_OPTIMIZATION_FLAGS_X86_SSSE3 -mssse3 -faligned-new=256)
+#if !CONFIG_IEEE80211_SADA
 set(WIFIBROADCAST_FEC_OPTIMIZATION_FLAGS_ARM_NEON -mfpu=neon -march=armv7-a -marm)
+#else
+set(WIFIBROADCAST_FEC_OPTIMIZATION_FLAGS_ARM_NEON -mfpu=neon -march=armv8-a -marm)
+#endif
 include(CheckCXXCompilerFlag)
 check_cxx_compiler_flag("-mssse3" COMPILER_SUPPORTS_X86_SSSE3)
 check_cxx_compiler_flag("-mfpu=neon" COMPILER_SUPPORTS_NEON)
