@@ -17,7 +17,7 @@
  */
 
 #include "WBTransmitter.h"
-
+#include "Ieee80211_SADA_Header.hpp"
 #include <utility>
 
 #include "BlockSizeHelper.hpp"
@@ -122,12 +122,20 @@ bool WBTransmitter::try_enqueue_block(std::vector<std::shared_ptr<std::vector<ui
 
 void WBTransmitter::send_packet(const AbstractWBPacket &abstractWbPacket) {
   m_count_bytes_data_injected +=abstractWbPacket.payloadSize;
+#if !CONFIG_IEEE80211_SADA
   mIeee80211Header.writeParams(options.radio_port, m_ieee80211_seq);
   m_ieee80211_seq += 16;
+#else
+  mIeee80211_SADA_Header.writeParams(options.radio_port);
+#endif
   //mIeee80211Header.printSequenceControl();
   std::lock_guard<std::mutex> guard(m_radiotapHeaderMutex);
   const auto injectionTime = m_pcap_transmitter.injectPacket(
+#if !CONFIG_IEEE80211_SADA
       m_radiotap_header, mIeee80211Header, abstractWbPacket);
+#else
+      mIeee80211_SADA_Header, abstractWbPacket);
+#endif
   if(injectionTime>MAX_SANE_INJECTION_TIME){
     m_count_tx_injections_error_hint++;
     //m_console->warn("Injecting PCAP packet took really long:",MyTimeHelper::R(injectionTime));

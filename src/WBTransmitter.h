@@ -28,6 +28,7 @@
 #include "HelperSources/Helper.hpp"
 #include "HelperSources/TimeHelper.hpp"
 #include "RawTransmitter.hpp"
+#include "Ieee80211_SADA_Header.hpp"
 #include "wifibroadcast-spdlog.h"
 #include "wifibroadcast.hpp"
 #include "../moodycamel/readerwriterqueue/readerwritercircularbuffer.h"
@@ -160,6 +161,7 @@ class WBTransmitter {
   // Used to encrypt the packets
   Encryptor m_encryptor;
   // Header for injected packets
+  Ieee80211_SADA_Header mIeee80211_SADA_Header;
   Ieee80211Header mIeee80211Header;
   // this one might change dynamically during run time, used as a header for injected packets.
   // Modifications at run time need to be atomic, though (for now, there is a corresponding mutex for that)
