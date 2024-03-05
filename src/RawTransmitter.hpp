@@ -22,6 +22,8 @@
 #include <poll.h>
 #include "pcap_helper.h"
 
+static uint32_t g_wfb_seq = 0;
+
 // This is a single header-only file you can use to build your own wifibroadcast link
 // It doesn't specify if / what FEC to use and so on
 
@@ -57,6 +59,31 @@ class AbstractWBPacket {
 namespace RawTransmitterHelper {
 // construct a radiotap packet with the following data layout:
 // [RadiotapHeader | Ieee80211Header | customHeader (if not size 0) | payload (if not size 0)]
+#ifdef OPENHD_TIMESTAMP_DEBUG
+  struct timestamp_header {
+    uint32_t wfb_seq;
+    uint64_t timestamp;
+  } __attribute__ ((packed));
+
+  constexpr std::size_t getTimeStampSize() {
+    return sizeof(struct timestamp_header);
+  }
+
+  static uint64_t getTimestamp() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)(ts.tv_sec*1000000+ ts.tv_nsec/1000);
+  }
+
+  static void writeTimestamp(std::vector<uint8_t> &data) {
+    struct timestamp_header header;
+    header.wfb_seq = htonl(g_wfb_seq);
+    header.timestamp = htobe64(getTimestamp());
+    std::memcpy(data.data(), &header.wfb_seq, sizeof(header.wfb_seq));
+    std::memcpy(data.data() + sizeof(header.wfb_seq), &header.timestamp, sizeof(header.timestamp));
+  }
+#endif
+
 #if !CONFIG_IEEE80211_SADA
 static std::vector<uint8_t>
 createRadiotapPacket(const RadiotapHeader &radiotapHeader,
@@ -88,7 +115,13 @@ createRadiotapPacket(const Ieee80211_SADA_Header &ieee80211_SADA_Header,
                      const AbstractWBPacket &abstractWbPacket) {
   const auto customHeaderAndPayloadSize = abstractWbPacket.customHeaderSize + abstractWbPacket.payloadSize;
 
+#ifndef OPENHD_TIMESTAMP_DEBUG
   std::vector<uint8_t> packet(ieee80211_SADA_Header.getSize() + customHeaderAndPayloadSize);
+#else
+  std::vector<uint8_t> ts_header(getTimeStampSize());
+  uint8_t *tmp_ts = ts_header.data();
+  std::vector<uint8_t> packet(ieee80211_SADA_Header.getSize() + getTimeStampSize() + customHeaderAndPayloadSize);
+#endif
 
   uint8_t *p = packet.data();
 
@@ -101,6 +134,12 @@ createRadiotapPacket(const Ieee80211_SADA_Header &ieee80211_SADA_Header,
   *pro = htons(0x0800);
   p += ieee80211_SADA_Header.getSize();
 
+#ifdef OPENHD_TIMESTAMP_DEBUG
+  writeTimestamp(ts_header);
+  memcpy(p, tmp_ts, getTimeStampSize());
+  p += getTimeStampSize();
+  g_wfb_seq +=1;
+#endif
 
   if (abstractWbPacket.customHeaderSize > 0) {
     // customHeader

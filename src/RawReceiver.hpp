@@ -317,9 +317,23 @@ static std::optional<ParsedRxPcapPacket> processReceivedPcapPacket(const pcap_pk
   const uint8_t *payload = pkt + Ieee80211Header::SIZE_BYTES;
   const std::size_t payloadSize = (std::size_t) pktlen - Ieee80211Header::SIZE_BYTES;
 #else
+#ifndef OPENHD_TIMESTAMP_DEBUG
   const uint8_t *payload = pkt + Ieee80211Header::SIZE_BYTES + Ieee80211_SADA_Header::LLC_SIZE;
   const std::size_t payloadSize = (std::size_t) pktlen - Ieee80211Header::SIZE_BYTES - Ieee80211_SADA_Header::LLC_SIZE;
+#else
+  pkt += Ieee80211Header::SIZE_BYTES + Ieee80211_SADA_Header::LLC_SIZE;
+  pktlen -= Ieee80211Header::SIZE_BYTES + Ieee80211_SADA_Header::LLC_SIZE;
+  struct RawTransmitterHelper::timestamp_header header;
+  header.wfb_seq = ntohl(*(uint32_t *)pkt);
+  header.timestamp = be64toh(*(uint64_t *)&pkt[sizeof(header.wfb_seq)]);
+  wifibroadcast::log::get_default()->debug("Rx wfb_seq:{} timestamp_tx:{} timestamp_rx:{}",
+    std::to_string(header.wfb_seq), std::to_string(header.timestamp), RawTransmitterHelper::getTimestamp());
+   /* discard the timestamp header part */
+  const uint8_t *payload = pkt + RawTransmitterHelper::getTimeStampSize();
+  const std::size_t payloadSize = (std::size_t)pktlen - RawTransmitterHelper::getTimeStampSize();
 #endif
+#endif
+
   //
   /*std::stringstream ss;
   ss<<"Antennas:";
